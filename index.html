@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#14101f">
+<title>JINXED! — cursed blob party</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<button id="btn-mute" title="toggle sound">🔊</button>
+
+<!-- ======================= config-missing screen ======================== -->
+<div id="screen-setup" class="screen hidden">
+  <h1 class="logo">JINXED<span>!</span></h1>
+  <div class="panel">
+    <h2>⚙ Almost there!</h2>
+    <p>This copy of JINXED! isn't connected to Firebase yet.</p>
+    <p>Open <b>js/firebase-config.js</b> and paste in your Firebase project's
+       config object. The full walkthrough (about 10 minutes, free) is in
+       <b>SETUP.md</b> in this repository.</p>
+    <p class="dim">Once the config is in place, refresh this page and the game starts.</p>
+  </div>
+</div>
+
+<!-- ============================ home screen ============================== -->
+<div id="screen-home" class="screen hidden">
+  <h1 class="logo">JINXED<span>!</span></h1>
+  <p class="tagline">a cursed blob party for 2–8 friends on a voice call</p>
+  <div class="panel">
+    <label for="nick">your name</label>
+    <input id="nick" maxlength="12" placeholder="BLORBO" autocomplete="off">
+    <button id="btn-create" class="big gold">CREATE ROOM</button>
+    <div class="join-row">
+      <input id="join-code" maxlength="4" placeholder="CODE" autocomplete="off"
+             autocapitalize="characters" spellcheck="false">
+      <button id="btn-join" class="big">JOIN</button>
+    </div>
+    <div id="home-error" class="error"></div>
+  </div>
+</div>
+
+<!-- =========================== lobby screen ============================= -->
+<div id="screen-lobby" class="screen hidden">
+  <p class="dim">read this code out loud on Discord:</p>
+  <div id="lobby-code">····</div>
+  <button id="btn-share" class="small">📋 copy invite link</button>
+  <div id="lobby-players" class="panel"></div>
+  <div id="lobby-settings" class="panel"></div>
+  <p id="lobby-hint" class="dim"></p>
+  <button id="btn-start" class="big gold hidden">START GAME</button>
+  <button id="btn-leave" class="small">leave room</button>
+</div>
+
+<!-- ============================ game screen ============================== -->
+<div id="screen-game" class="screen game hidden">
+  <canvas id="game-canvas"></canvas>
+
+  <div id="hud-top">
+    <span id="hud-round"></span>
+    <span id="hud-timer"></span>
+    <span id="hud-objective"></span>
+  </div>
+  <div id="hud-scores"></div>
+  <div id="hud-feed"></div>
+  <div id="banners"></div>
+
+  <div id="roulette" class="hidden">
+    <div class="r-label">⚡ CURSE ROULETTE ⚡</div>
+    <div id="roulette-icon">🎰</div>
+    <div id="roulette-text"></div>
+  </div>
+
+  <div id="intro-card" class="center-card hidden">
+    <div id="card-round"></div>
+    <div id="card-title"></div>
+    <div id="card-tag"></div>
+    <div id="card-mut" class="hidden"></div>
+  </div>
+
+  <div id="splash" class="center-card hidden">
+    <h2>ROUND OVER</h2>
+    <div id="splash-list"></div>
+    <div id="splash-quip"></div>
+    <div id="ballot"></div>
+  </div>
+
+  <div id="simon-cmd" class="hidden"></div>
+
+  <div id="spectate" class="hidden">👻 spectating — you'll join next round</div>
+
+  <button id="btn-emote" class="hidden">😂</button>
+  <div id="emote-wheel" class="hidden"></div>
+
+  <div id="debug-panel" class="hidden"></div>
+
+  <div id="joystick-base" style="display:none"><div id="joystick-knob"></div></div>
+  <div id="rotate-hint"><div class="phone">📱</div>rotate your phone sideways!</div>
+</div>
+
+<!-- =========================== podium screen ============================ -->
+<div id="screen-podium" class="screen hidden">
+  <canvas id="podium-canvas"></canvas>
+  <h1 class="logo small-logo">FINAL RESULTS</h1>
+  <div id="podium-blocks"></div>
+  <div id="podium-list"></div>
+  <div class="row">
+    <button id="btn-rematch" class="big gold hidden">REMATCH</button>
+    <button id="btn-tolobby" class="big">BACK TO LOBBY</button>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

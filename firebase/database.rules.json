@@ -1,0 +1,171 @@
+{
+  // ==========================================================================
+  // JINXED! — Realtime Database security rules.
+  // Paste this whole file into Firebase console → Realtime Database → Rules
+  // and hit Publish. (The console's rules editor accepts these // comments.)
+  //
+  // What these rules protect against:
+  //  * snoops reading /private/* of other players (SECRET/HIDDEN curses stay
+  //    secret even with dev tools open — only your own uid can read yours)
+  //  * non-host players forging game state, scores, results or meta
+  //  * players editing each other's names, scores, or inputs
+  //  * hijacking the host seat while the real host is still connected
+  //  * out-of-spec data (names > 12 chars, input vectors outside [-1, 1])
+  //  * stale rooms living forever (anyone may delete a 2h-idle room)
+  //
+  // Default-deny: nothing grants read/write at the root, so anything not
+  // explicitly allowed below is rejected.
+  // ==========================================================================
+  "rules": {
+
+    "rooms": {
+      "$code": {
+        // Whole-room writes, two cases only:
+        //  CREATE: room doesn't exist, code is 4 uppercase letters, and the
+        //          creator installs themself as host. Because creation
+        //          requires !data.exists(), two simultaneous creates with the
+        //          same code can't collide — the loser gets PERMISSION_DENIED
+        //          and rolls a new code (see room.js).
+        //  DELETE: by the current host (end of match / last one out), or by
+        //          ANYONE if meta/lastActivity is older than 2 hours — this
+        //          is what makes serverless garbage collection possible.
+        ".write": "auth != null && $code.matches(/^[A-Z]{4}$/) && ( (!data.exists() && newData.exists() && newData.child('meta').child('hostUid').val() === auth.uid) || (data.exists() && !newData.exists() && (data.child('meta').child('hostUid').val() === auth.uid || data.child('meta').child('lastActivity').val() < (now - 7200000))) )",
+
+        // NOTE: no ".read" here on purpose. RTDB read grants cascade down and
+        // can't be revoked by children, so granting read on the whole room
+        // would expose /private. Reads are granted per-subtree below.
+
+        "meta": {
+          ".read": "auth != null",
+          // only the current host edits meta (status, round, lastActivity, …)
+          ".write": "auth != null && data.child('hostUid').val() === auth.uid",
+          "hostUid": {
+            // HOST MIGRATION: anyone may claim the host seat, but ONLY if the
+            // current host is marked disconnected (their onDisconnect fired)
+            // or the seat is empty, and they claim it for themselves.
+            // A live, connected host can never be hijacked.
+            ".write": "auth != null && newData.val() === auth.uid && (!data.exists() || data.parent().parent().child('players').child(data.val()).child('connected').val() !== true)",
+            ".validate": "newData.isString()"
+          },
+          "status":       { ".validate": "newData.val() === 'lobby' || newData.val() === 'playing' || newData.val() === 'finished'" },
+          "createdAt":    { ".validate": "newData.isNumber()" },
+          "lastActivity": { ".validate": "newData.isNumber()" },
+          "round":        { ".validate": "newData.isNumber()" },
+          "minigameId":   { ".validate": "newData.isNumber()" },
+          "matchSeed":    { ".validate": "newData.isNumber()" },
+          // v2 — LOBBY CHAOS SETTINGS. Writable only via the meta-level rule
+          // above, i.e. only by the current host. Non-hosts read it for the
+          // locked settings panel.
+          "settings": {
+            "chaos":  { ".validate": "newData.isNumber() && newData.val() >= 0.5 && newData.val() <= 2" },
+            "rounds": { ".validate": "newData.val() === 5 || newData.val() === 10 || newData.val() === 15" },
+            "offC":   { "$id": { ".validate": "newData.isBoolean()" } },   // disabled curses
+            "offM":   { "$id": { ".validate": "newData.isBoolean()" } },   // disabled minigames
+            "offMu":  { "$id": { ".validate": "newData.isBoolean()" } },   // disabled mutators
+            "offH":   { "$id": { ".validate": "newData.isBoolean()" } },   // disabled hazards
+            "$other": { ".validate": false }
+          },
+          "$other":       { ".validate": false }
+        },
+
+        "players": {
+          ".read": "auth != null",
+          "$uid": {
+            // you may write only YOUR OWN player node; the host may also
+            // write it (score updates, pruning long-disconnected players)
+            ".write": "auth != null && ($uid === auth.uid || data.parent().parent().child('meta').child('hostUid').val() === auth.uid)",
+            "name":       { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12" },
+            "colorIndex": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 7" },
+            "joinedAt":   { ".validate": "newData.isNumber()" },
+            "lastSeen":   { ".validate": "newData.isNumber()" },
+            "connected":  { ".validate": "newData.isBoolean()" },
+            "score":      { ".validate": "newData.isNumber()" },
+            "$other":     { ".validate": false }
+          }
+        },
+
+        "inputs": {
+          // the host reads everyone's inputs to drive the simulation
+          ".read": "auth != null",
+          "$uid": {
+            // each player writes only their own input vector; host may clean up
+            ".write": "auth != null && ($uid === auth.uid || data.parent().parent().child('meta').child('hostUid').val() === auth.uid)",
+            "x": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1" },
+            "y": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1" },
+            "t": { ".validate": "newData.isNumber()" },
+            // v2 — EMOTE HORN rides this node (no new high-rate node).
+            // e = emote index, et = its timestamp. The et spacing check IS the
+            // server-side rate limit: 1 emote per second, no exceptions.
+            "e":  { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" },
+            "et": { ".validate": "newData.isNumber() && (!data.exists() || newData.val() >= data.val() + 1000)" },
+            "$other": { ".validate": false }
+          }
+        },
+
+        // ====================================================================
+        // v2 — THE VOODOO BALLOT. One small write per player per round.
+        // Players write ONLY their own vote. Reads are restricted to the
+        // CURRENT HOST (who tallies them and publishes anonymous counts in
+        // the snapshot). Tradeoff, documented honestly: whoever is host can
+        // technically see who voted for whom in their own debugger — same
+        // trust level as the host seeing secret curses. Non-host players
+        // cannot read any votes at all.
+        // ====================================================================
+        "votes": {
+          ".read": "auth != null && data.parent().child('meta').child('hostUid').val() === auth.uid",
+          // host may also clear the whole node between rounds
+          ".write": "auth != null && data.parent().child('meta').child('hostUid').val() === auth.uid",
+          "$uid": {
+            ".write": "auth != null && $uid === auth.uid",
+            "t": { ".validate": "newData.isString() && newData.val().length < 128" }, // target uid
+            "r": { ".validate": "newData.isNumber()" },                              // round voted in
+            "$other": { ".validate": false }
+          }
+        },
+
+        "state": {
+          // the shared 10 Hz snapshot: anyone in the room may read,
+          // ONLY the host may write
+          ".read": "auth != null",
+          ".write": "auth != null && data.parent().child('meta').child('hostUid').val() === auth.uid"
+        },
+
+        "results": {
+          ".read": "auth != null",
+          ".write": "auth != null && data.parent().child('meta').child('hostUid').val() === auth.uid"
+        },
+
+        "private": {
+          // THE secrecy mechanism: each player can read ONLY their own node.
+          // SECRET/HIDDEN curse banners, THE LIAR's fakeHud and the decoy
+          // crown live here — invisible to other players even via dev tools.
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": "auth != null && data.parent().parent().child('meta').child('hostUid').val() === auth.uid"
+          }
+        },
+
+        "$other": { ".validate": false }
+      }
+    },
+
+    // ========================================================================
+    // /roomIndex/{CODE} = lastActivity (ms). A tiny queryable mirror used by
+    // the home screen's garbage collector. It exists because querying /rooms
+    // directly would require read access to whole rooms (including /private),
+    // which we refuse to grant. Worst case if it drifts: GC misses a room
+    // until its host bumps the index again — the room rules above still
+    // independently enforce the 2h staleness check on actual deletion.
+    // ========================================================================
+    "roomIndex": {
+      ".read": "auth != null",
+      ".indexOn": ".value",
+      "$code": {
+        // host keeps it fresh; anyone may delete an entry whose room is gone
+        // or stale (so the index can't accumulate garbage forever)
+        ".write": "auth != null && $code.matches(/^[A-Z]{4}$/) && ( (newData.exists() && root.child('rooms').child($code).child('meta').child('hostUid').val() === auth.uid) || (!newData.exists() && (!root.child('rooms').child($code).exists() || root.child('rooms').child($code).child('meta').child('lastActivity').val() < (now - 7200000))) )",
+        ".validate": "newData.isNumber()"
+      }
+    }
+  }
+}

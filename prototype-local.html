@@ -1,0 +1,1088 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>JINXED! — curse roulette arena</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; user-select:none; }
+  html,body { width:100%; height:100%; background:#14101f; overflow:hidden; font-family:'Segoe UI', Verdana, sans-serif; }
+  #stage { position:absolute; width:1280px; height:800px; transform-origin:top left; }
+  canvas { position:absolute; left:0; top:0; }
+  .overlay { position:absolute; left:0; top:0; width:1280px; height:800px; pointer-events:none; }
+
+  /* ---------- banners ---------- */
+  #banners { display:flex; flex-direction:column; align-items:center; padding-top:86px; gap:6px; }
+  .banner { background:rgba(20,12,40,.92); border:2px solid #ffd34d; color:#ffd34d; padding:8px 26px;
+            border-radius:30px; font-size:24px; font-weight:bold; letter-spacing:.5px;
+            text-shadow:0 2px 0 #000; animation:bannerIn .25s ease-out; box-shadow:0 6px 20px rgba(0,0,0,.5); }
+  .banner.secret { border-color:#b86bff; color:#d9a8ff; }
+  .banner.bad { border-color:#ff5d5d; color:#ff8d8d; }
+  @keyframes bannerIn { from { transform:translateY(-30px) scale(.7); opacity:0; } to { transform:none; opacity:1; } }
+
+  /* ---------- roulette ---------- */
+  #roulette { position:absolute; left:50%; top:18px; transform:translateX(-50%); display:none;
+              background:linear-gradient(#2b1a4d,#190f30); border:3px solid #ffd34d; border-radius:16px;
+              padding:8px 22px; text-align:center; box-shadow:0 0 30px rgba(255,211,77,.35); }
+  #roulette .label { color:#ffd34d; font-size:13px; letter-spacing:3px; font-weight:bold; }
+  #roulette .slot { color:#fff; font-size:26px; font-weight:bold; min-width:420px; text-shadow:0 2px 0 #000; }
+  #roulette.landed { animation:rouletteFlash .12s 4 alternate; }
+  @keyframes rouletteFlash { from { box-shadow:0 0 30px rgba(255,211,77,.35);} to { box-shadow:0 0 60px rgba(255,80,80,.9); border-color:#ff5d5d; } }
+
+  /* ---------- player HUD cards (humans only) ---------- */
+  #hudCards { position:absolute; left:0; bottom:8px; width:1280px; display:flex; justify-content:center; gap:14px; }
+  .hudCard { background:rgba(12,8,26,.88); border:2px solid #555; border-radius:12px; padding:6px 14px;
+             color:#eee; font-size:15px; min-width:230px; }
+  .hudCard b { font-size:16px; }
+  .hudCard .obj { color:#9fe3ff; font-size:14px; margin-top:2px; }
+  .hudCard .curses { font-size:18px; min-height:22px; }
+
+  /* ---------- score bar ---------- */
+  #scoreBar { position:absolute; top:8px; left:0; width:1280px; display:flex; justify-content:center; gap:8px; }
+  .chip { background:rgba(12,8,26,.85); border:2px solid #444; border-radius:20px; padding:3px 13px;
+          color:#fff; font-size:15px; font-weight:bold; display:flex; align-items:center; gap:7px; }
+  .chip .dot { width:14px; height:14px; border-radius:50%; display:inline-block; }
+  .chip.leader { border-color:#ffd34d; }
+
+  /* ---------- big center screens ---------- */
+  .screen { position:absolute; left:0; top:0; width:1280px; height:800px; display:flex; flex-direction:column;
+            align-items:center; justify-content:center; background:rgba(10,6,22,.86); pointer-events:auto; }
+  .screen h1 { font-size:84px; color:#ffd34d; text-shadow:0 6px 0 #7a2bd6, 0 10px 30px #000; letter-spacing:4px;
+               transform:rotate(-2deg); }
+  .screen h2 { font-size:42px; color:#fff; text-shadow:0 3px 0 #000; margin-bottom:6px; }
+  .screen .sub { color:#bba8e8; font-size:20px; margin-bottom:24px; text-align:center; line-height:1.5; }
+  .bigBtn { pointer-events:auto; cursor:pointer; background:linear-gradient(#ffd34d,#ff9b2e); border:none;
+            color:#3a1d00; font-size:30px; font-weight:bold; padding:14px 60px; border-radius:50px;
+            box-shadow:0 6px 0 #a85a00, 0 12px 24px rgba(0,0,0,.5); letter-spacing:2px; margin-top:18px; }
+  .bigBtn:hover { transform:translateY(-2px); }
+  .bigBtn:active { transform:translateY(3px); box-shadow:0 2px 0 #a85a00; }
+  .pickRow { display:flex; gap:10px; margin:8px 0 18px; }
+  .pick { pointer-events:auto; cursor:pointer; background:#241844; color:#cbb8f0; border:2px solid #4b3585;
+          font-size:22px; font-weight:bold; width:54px; height:54px; border-radius:12px; }
+  .pick.sel { background:#ffd34d; color:#3a1d00; border-color:#fff; }
+  .ctlTable { color:#9f8fd0; font-size:16px; margin-top:18px; line-height:1.7; text-align:center; }
+  .ctlTable b { color:#fff; }
+  #roundEndList { font-size:24px; color:#fff; line-height:1.8; text-align:center; }
+  #curseRevealList { margin-top:18px; font-size:20px; color:#d9a8ff; line-height:1.7; text-align:center; }
+  #winnerBlob { font-size:120px; margin-bottom:0; }
+  .hidden { display:none !important; }
+  #muteHint { position:absolute; right:14px; bottom:10px; color:#5a4a8a; font-size:13px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv" width="1280" height="800"></canvas>
+
+  <div class="overlay" id="scoreBar"></div>
+  <div class="overlay" id="banners"></div>
+  <div id="roulette"><div class="label">⚡ CURSE ROULETTE ⚡</div><div class="slot" id="rouletteSlot">...</div></div>
+  <div class="overlay" id="hudCards"></div>
+  <div id="muteHint">M mute · Esc pause</div>
+
+  <!-- main menu -->
+  <div class="screen" id="menu">
+    <h1>JINXED!</h1>
+    <div class="sub">a curse roulette arena · dumb minigames · secret sabotage<br>
+      every ~10 seconds the roulette spins and curses someone.<br>
+      <b style="color:#d9a8ff">some curses are secret. some, nobody knows about. trust no blob.</b></div>
+    <h2 style="font-size:24px;color:#9fe3ff">HUMANS</h2>
+    <div class="pickRow" id="humanPick"></div>
+    <h2 style="font-size:24px;color:#9fe3ff">BOTS</h2>
+    <div class="pickRow" id="botPick"></div>
+    <button class="bigBtn" id="startBtn">PLAY</button>
+    <div class="ctlTable">
+      <b>P1</b> WASD &nbsp;·&nbsp; <b>P2</b> Arrow keys &nbsp;·&nbsp; <b>P3</b> IJKL &nbsp;·&nbsp; <b>P4</b> TFGH<br>
+      just move. everything else is touching people. that's the game.
+    </div>
+  </div>
+
+  <!-- round intro -->
+  <div class="screen hidden" id="roundIntro">
+    <h2 id="riName" style="font-size:60px"></h2>
+    <div class="sub" id="riDesc" style="font-size:26px"></div>
+    <h1 id="riCount" style="font-size:110px">3</h1>
+  </div>
+
+  <!-- round end -->
+  <div class="screen hidden" id="roundEnd">
+    <h2 id="reTitle">ROUND OVER</h2>
+    <div id="roundEndList"></div>
+    <div id="curseRevealList"></div>
+  </div>
+
+  <!-- winner -->
+  <div class="screen hidden" id="winner">
+    <div id="winnerBlob">🏆</div>
+    <h1 id="winnerName" style="font-size:64px"></h1>
+    <div class="sub" id="winnerSub"></div>
+    <button class="bigBtn" id="againBtn">PLAY AGAIN</button>
+  </div>
+
+  <!-- pause -->
+  <div class="screen hidden" id="pause"><h2>PAUSED</h2><div class="sub">Esc to resume</div></div>
+</div>
+
+<script>
+'use strict';
+//======================================================================
+//  JINXED! — curse roulette arena
+//======================================================================
+const W = 1280, H = 800;
+const ARENA = { x: 70, y: 70, w: W - 140, h: H - 170 }; // play space
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+
+const TAU = Math.PI * 2;
+const rand  = (a, b) => a + Math.random() * (b - a);
+const randi = (a, b) => Math.floor(rand(a, b + 1));
+const pick  = arr => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const dist  = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const lerp  = (a, b, t) => a + (b - a) * t;
+
+const BLOB_R = 22, ACC = 2300, DRAG = 6.2;
+const WIN_SCORE = 20, ROUND_TIME = 32, ROULETTE_EVERY = 10;
+
+const NAMES  = ['BLORBO','GLEEP','SPUD','NUGGET','WIGGY','MOIST','BEANS','JEFF','SQUISH','DENTIST','GRAVY','PLOP'];
+const COLORS = ['#ff5d5d','#4dc3ff','#7bf25e','#ffd34d','#c97bff','#ff9b2e','#5effd0','#ff7bd4'];
+
+//======================================================================
+//  AUDIO — tiny synth, no assets
+//======================================================================
+let AC = null, masterGain = null, muted = false;
+function audio() {
+  if (!AC) {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = AC.createGain(); masterGain.gain.value = 0.5; masterGain.connect(AC.destination);
+  }
+  if (AC.state === 'suspended') AC.resume();
+  return AC;
+}
+function tone(freq, dur, type = 'square', vol = 0.2, slide = 0) {
+  if (muted || !AC) return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(masterGain); o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(dur, vol = 0.3, freq = 800) {
+  if (muted || !AC) return;
+  const t = AC.currentTime, n = AC.createBufferSource(), g = AC.createGain(), f = AC.createBiquadFilter();
+  const buf = AC.createBuffer(1, AC.sampleRate * dur, AC.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  n.buffer = buf; f.type = 'lowpass'; f.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  n.connect(f); f.connect(g); g.connect(masterGain); n.start(t);
+}
+const sfx = {
+  tick:   () => tone(900 + rand(-80, 80), 0.05, 'square', 0.10),
+  land:   () => { tone(220, 0.3, 'sawtooth', 0.25, -120); noise(0.25, 0.18, 500); },
+  boom:   () => { noise(0.6, 0.5, 300); tone(70, 0.6, 'sine', 0.5, -30); },
+  whoosh: () => noise(0.3, 0.3, 2500),
+  cluck:  () => { tone(700, 0.08, 'triangle', 0.25, 250); setTimeout(() => tone(550, 0.1, 'triangle', 0.2, -150), 90); },
+  ding:   () => tone(1100, 0.25, 'sine', 0.25),
+  pop:    () => tone(400, 0.1, 'square', 0.2, 300),
+  sizzle: () => noise(0.4, 0.15, 1800),
+  count:  () => tone(600, 0.12, 'square', 0.2),
+  go:     () => tone(900, 0.4, 'square', 0.25),
+  fanfare:() => { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.35, 'square', 0.22), i * 160)); },
+  ouch:   () => tone(300, 0.2, 'sawtooth', 0.25, -200),
+};
+
+//======================================================================
+//  INPUT — 4 keyboard seats
+//======================================================================
+const keys = {};
+const SEAT_KEYS = [
+  { up:'KeyW', down:'KeyS', left:'KeyA', right:'KeyD' },
+  { up:'ArrowUp', down:'ArrowDown', left:'ArrowLeft', right:'ArrowRight' },
+  { up:'KeyI', down:'KeyK', left:'KeyJ', right:'KeyL' },
+  { up:'KeyT', down:'KeyG', left:'KeyF', right:'KeyH' },
+];
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'KeyM') muted = !muted;
+  if (e.code === 'Escape' && (state === 'play' || state === 'pause')) togglePause();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+function seatInput(seat) {
+  const k = SEAT_KEYS[seat], v = { x: 0, y: 0 };
+  if (keys[k.up]) v.y -= 1; if (keys[k.down]) v.y += 1;
+  if (keys[k.left]) v.x -= 1; if (keys[k.right]) v.x += 1;
+  const l = Math.hypot(v.x, v.y); if (l > 1) { v.x /= l; v.y /= l; }
+  return v;
+}
+
+//======================================================================
+//  PARTICLES
+//======================================================================
+let particles = [];
+function spawnP(x, y, opts) {
+  particles.push(Object.assign({ x, y, vx: 0, vy: 0, life: 0.6, t: 0, r: 4, color: '#fff', grav: 0, txt: null }, opts));
+}
+function burst(x, y, n, color, speed = 200) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, TAU), s = rand(speed * 0.3, speed);
+    spawnP(x, y, { vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.3, 0.7), r: rand(2, 6), color });
+  }
+}
+function updateParticles(dt) {
+  for (const p of particles) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.grav * dt; }
+  particles = particles.filter(p => p.t < p.life);
+}
+function drawParticles() {
+  for (const p of particles) {
+    const a = 1 - p.t / p.life;
+    ctx.globalAlpha = a;
+    if (p.txt) { ctx.font = `${p.r * 4}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText(p.txt, p.x, p.y); }
+    else { ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * a, 0, TAU); ctx.fill(); }
+  }
+  ctx.globalAlpha = 1;
+}
+
+//======================================================================
+//  BLOB
+//======================================================================
+class Blob {
+  constructor(i, name, color, isBot) {
+    this.index = i; this.name = name; this.color = color; this.isBot = isBot;
+    this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.r = BLOB_R;
+    this.score = 0; this.roundScore = 0;
+    this.curses = []; this.inputFrom = i;       // body-snatcher rewires this
+    this.invertT = 0; this.fireT = 0; this.alive = true; this.deadT = 0;
+    this.holdBomb = false; this.bombCool = 0; this.holdChicken = false; this.chickenCool = 0;
+    this.stillT = 0; this.wiggleHist = []; this.lastInX = 0; this.yeetCool = 0;
+    this.hopPhase = rand(0, TAU); this.fakeObjective = null; this.burnMeter = 0;
+    this.px = 0; this.py = 0; this.pvx = 0; this.pvy = 0;  // googly pupil physics
+    this.face = { x: 1, y: 0 }; this.scared = 0;
+    this.botJitter = { x: 0, y: 0 }; this.botJitterT = 0;
+  }
+  hasCurse(id) { return this.curses.some(c => c.def.id === id); }
+  curse(id) { return this.curses.find(c => c.def.id === id); }
+  respawn() {
+    this.x = rand(ARENA.x + 60, ARENA.x + ARENA.w - 60);
+    this.y = rand(ARENA.y + 60, ARENA.y + ARENA.h - 60);
+    this.vx = this.vy = 0; this.alive = true; this.fireT = 0; this.burnMeter = 0;
+  }
+  speed() { return Math.hypot(this.vx, this.vy); }
+}
+
+let players = [];   // all blobs
+let decoys = [];    // {x,y,vx,vy,ownerIdx,t,heading}
+
+//======================================================================
+//  CURSES
+//======================================================================
+// reveal: 'public' = full banner, 'secret' = anonymous banner, 'hidden' = no banner at all
+const CURSES = [
+  {
+    id: 'lavafeet', name: 'LAVA FEET', icon: '🔥', dur: 14, reveal: 'secret',
+    desc: 'stand still for 2s and you ignite — fire spreads by touch',
+  },
+  {
+    id: 'moonwalk', name: 'MOONWALKER', icon: '🕺', dur: 16, reveal: 'secret',
+    desc: 'wiggle indecisively and your controls invert',
+  },
+  {
+    id: 'yeet', name: 'YEET HANDS', icon: '🧤', dur: 12, reveal: 'public',
+    desc: 'anyone you touch gets launched across the map',
+  },
+  {
+    id: 'snatch', name: 'BODY SNATCHER', icon: '👻', dur: 10, reveal: 'hidden',
+    desc: 'two players silently swap controls. nobody is told.',
+  },
+  {
+    id: 'liar', name: 'THE LIAR', icon: '🤥', dur: 99, reveal: 'hidden',
+    desc: 'your on-screen objective is fake. you find out when you lose.',
+  },
+  {
+    id: 'magnet', name: 'MAGNET BUTT', icon: '🧲', dur: 13, reveal: 'secret',
+    desc: 'constantly pulled toward the nearest player',
+  },
+  {
+    id: 'decoys', name: 'DECOY SWARM', icon: '👯', dur: 12, reveal: 'public',
+    desc: 'five fake copies of you spawn and wander around',
+  },
+  {
+    id: 'helium', name: 'HELIUM', icon: '🎈', dur: 12, reveal: 'secret',
+    desc: "you can't stop bouncing",
+  },
+];
+
+const FAKE_OBJECTIVES = {
+  koth:    '⚠ AVOID the hill — it is ELECTRIFIED!',
+  potato:  '★ KEEP the bomb! Holding it earns points!',
+  chicken: '★ Touch EVERY player to win!',
+  lastblob:'★ Touch the lava — it heals you!',
+};
+
+let roundCurseLog = [];   // {name, curseName, icon, reveal} revealed at round end
+
+function applyCurse(target, def) {
+  const inst = { def, t: def.dur, data: {} };
+  if (def.id === 'snatch') {
+    const others = players.filter(p => p !== target && p.inputFrom === p.index && p.alive);
+    if (!others.length || target.inputFrom !== target.index) return false;
+    const partner = pick(others);
+    target.inputFrom = partner.index; partner.inputFrom = target.index;
+    inst.data.partner = partner;
+  }
+  if (def.id === 'liar') {
+    if (!target.isBot) target.fakeObjective = FAKE_OBJECTIVES[currentGame.id];
+    inst.t = ROUND_TIME; // lasts the round
+  }
+  if (def.id === 'decoys') {
+    for (let i = 0; i < 5; i++) decoys.push({
+      x: rand(ARENA.x + 40, ARENA.x + ARENA.w - 40), y: rand(ARENA.y + 40, ARENA.y + ARENA.h - 40),
+      vx: 0, vy: 0, ownerIdx: target.index, t: def.dur, heading: rand(0, TAU),
+    });
+    sfx.pop();
+  }
+  target.curses.push(inst);
+  roundCurseLog.push({ name: target.name, curseName: def.name, icon: def.icon, reveal: def.reveal });
+  return true;
+}
+
+function expireCurse(p, inst) {
+  if (inst.def.id === 'snatch') {
+    const partner = inst.data.partner;
+    if (p.inputFrom === partner.index) p.inputFrom = p.index;
+    if (partner.inputFrom === p.index) partner.inputFrom = partner.index;
+  }
+  if (inst.def.id === 'liar') p.fakeObjective = null;
+}
+
+function updateCurses(p, dt, input) {
+  for (const inst of p.curses) {
+    inst.t -= dt;
+    const id = inst.def.id;
+    if (id === 'lavafeet') {
+      if (p.alive && p.speed() < 30) {
+        p.stillT += dt;
+        if (p.stillT > 2 && p.fireT <= 0) { ignite(p, 3.5); }
+      } else p.stillT = 0;
+    }
+    if (id === 'moonwalk') {
+      // detect frantic direction reversal on x or y
+      if (input.x !== 0 && p.lastInX !== 0 && Math.sign(input.x) !== Math.sign(p.lastInX)) {
+        p.wiggleHist.push(performance.now());
+      }
+      if (input.x !== 0) p.lastInX = input.x;
+      p.wiggleHist = p.wiggleHist.filter(t => performance.now() - t < 700);
+      if (p.wiggleHist.length >= 3 && p.invertT <= 0) { p.invertT = 5; p.wiggleHist = []; }
+    }
+    if (id === 'magnet') {
+      let best = null, bd = 1e9;
+      for (const o of players) if (o !== p && o.alive) { const d = dist(p, o); if (d < bd) { bd = d; best = o; } }
+      if (best) {
+        const d = Math.max(bd, 1);
+        p.vx += (best.x - p.x) / d * 700 * dt; p.vy += (best.y - p.y) / d * 700 * dt;
+      }
+    }
+    if (id === 'helium') {
+      p.hopPhase += dt * 9;
+      if (p.hopPhase > TAU) {
+        p.hopPhase -= TAU;
+        const s = p.speed();
+        const a = s > 20 ? Math.atan2(p.vy, p.vx) + rand(-0.6, 0.6) : rand(0, TAU);
+        p.vx += Math.cos(a) * 330; p.vy += Math.sin(a) * 330;
+        if (!muted && Math.random() < 0.5) tone(500 + rand(0, 200), 0.07, 'sine', 0.07);
+      }
+    }
+  }
+  // expire
+  for (let i = p.curses.length - 1; i >= 0; i--) {
+    if (p.curses[i].t <= 0) { expireCurse(p, p.curses[i]); p.curses.splice(i, 1); }
+  }
+}
+
+function ignite(p, dur) {
+  if (p.fireT <= 0) sfx.sizzle();
+  p.fireT = Math.max(p.fireT, dur);
+}
+
+//======================================================================
+//  ROULETTE
+//======================================================================
+const rouletteEl = document.getElementById('roulette');
+const rouletteSlot = document.getElementById('rouletteSlot');
+let rouletteTimer = ROULETTE_EVERY, spinning = false;
+
+function startSpin() {
+  spinning = true;
+  rouletteEl.style.display = 'block'; rouletteEl.classList.remove('landed');
+  const alive = players.filter(p => p.alive);
+  const target = pick(alive.length ? alive : players);
+  const options = CURSES.filter(c => !target.hasCurse(c.id) && (c.id !== 'snatch' || players.length >= 2));
+  const def = pick(options.length ? options : CURSES);
+
+  let ticks = 0, delay = 55;
+  const spinTick = () => {
+    ticks++;
+    rouletteSlot.textContent = `${pick(players).name}  ✦  ${pick(CURSES).name}`;
+    sfx.tick();
+    delay *= 1.13;
+    if (delay < 280) { setTimeout(spinTick, delay); return; }
+    // land
+    const ok = applyCurse(target, def);
+    rouletteEl.classList.add('landed');
+    sfx.land();
+    if (!ok || def.reveal === 'hidden') rouletteSlot.textContent = '？？？  ✦  ？？？';
+    else if (def.reveal === 'secret') {
+      rouletteSlot.textContent = `？？？  ✦  ${def.icon} ？？？`;
+      banner('🔮 a SECRET curse has been cast...', 'secret');
+    } else {
+      rouletteSlot.textContent = `${target.name}  ✦  ${def.icon} ${def.name}`;
+      banner(`${def.icon} ${target.name} got ${def.name}!`, 'bad');
+    }
+    setTimeout(() => { rouletteEl.style.display = 'none'; spinning = false; }, 1400);
+  };
+  spinTick();
+}
+
+//======================================================================
+//  BANNERS
+//======================================================================
+const bannersEl = document.getElementById('banners');
+function banner(text, cls = '', dur = 2600) {
+  const d = document.createElement('div');
+  d.className = 'banner ' + cls; d.textContent = text;
+  bannersEl.appendChild(d);
+  setTimeout(() => { d.style.transition = 'opacity .4s'; d.style.opacity = '0'; setTimeout(() => d.remove(), 420); }, dur);
+}
+
+//======================================================================
+//  MINIGAMES
+//======================================================================
+const hill = { x: 0, y: 0, r: 105, moveT: 0, warnT: 0 };
+const bomb = { holder: -1, fuse: 0, passCool: 0 };
+const chicken = { x: 0, y: 0, vx: 0, vy: 0, holder: -1, heading: 0, cluckT: 0 };
+const lava = { safeR: 0 };
+
+const GAMES = [
+  {
+    id: 'koth', name: 'KING OF THE HILL', emoji: '👑',
+    obj: 'Stand on the hill to earn points!',
+    setup() {
+      hill.x = W / 2; hill.y = ARENA.y + ARENA.h / 2; hill.moveT = 11; hill.warnT = 0;
+    },
+    update(dt) {
+      hill.moveT -= dt;
+      if (hill.moveT < 2 && hill.warnT <= 0) hill.warnT = 2;
+      if (hill.warnT > 0) hill.warnT -= dt;
+      if (hill.moveT <= 0) {
+        hill.x = rand(ARENA.x + 140, ARENA.x + ARENA.w - 140);
+        hill.y = rand(ARENA.y + 140, ARENA.y + ARENA.h - 140);
+        hill.moveT = 11; sfx.ding(); banner('⛰ the hill moved!', '', 1500);
+      }
+      for (const p of players) {
+        if (p.alive && Math.hypot(p.x - hill.x, p.y - hill.y) < hill.r) p.roundScore += dt * 2;
+      }
+    },
+    draw() {
+      const warn = hill.warnT > 0 && Math.floor(hill.warnT * 6) % 2 === 0;
+      ctx.fillStyle = warn ? 'rgba(255,90,90,.25)' : 'rgba(255,211,77,.18)';
+      ctx.strokeStyle = warn ? '#ff5d5d' : '#ffd34d'; ctx.lineWidth = 4; ctx.setLineDash([14, 10]);
+      ctx.beginPath(); ctx.arc(hill.x, hill.y, hill.r, 0, TAU); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+      ctx.font = '40px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('👑', hill.x, hill.y - hill.r - 12);
+    },
+  },
+  {
+    id: 'potato', name: 'HOT POTATO', emoji: '💣',
+    obj: 'Pass the bomb by touching people. Don\'t hold it when it pops!',
+    setup() {
+      bomb.holder = pick(players).index; bomb.fuse = rand(8, 12); bomb.passCool = 0;
+      for (const p of players) p.roundScore = 0;
+    },
+    update(dt) {
+      bomb.passCool -= dt; bomb.fuse -= dt;
+      const h = players[bomb.holder];
+      if (bomb.fuse < 3 && Math.random() < dt * 8) sfx.tick();
+      if (bomb.fuse <= 0) {
+        sfx.boom(); burst(h.x, h.y, 50, '#ff9b2e', 500); burst(h.x, h.y, 30, '#ffd34d', 350);
+        banner(`💥 ${h.name} EXPLODED!`, 'bad');
+        for (const p of players) {
+          if (p === h) continue;
+          p.roundScore += 1;
+          const d = Math.max(dist(p, h), 1);
+          if (d < 320) { p.vx += (p.x - h.x) / d * 900; p.vy += (p.y - h.y) / d * 900; }
+        }
+        h.vx = h.vy = 0;
+        bomb.holder = pick(players.filter(p => p !== h)).index;
+        bomb.fuse = rand(7, 11);
+      }
+    },
+    onContact(a, b) {
+      if (bomb.passCool > 0) return;
+      if (a.index === bomb.holder || b.index === bomb.holder) {
+        const newHolder = a.index === bomb.holder ? b : a;
+        bomb.holder = newHolder.index; bomb.passCool = 0.6;
+        sfx.pop(); banner(`💣 → ${newHolder.name}`, '', 900);
+      }
+    },
+    draw() {
+      const h = players[bomb.holder];
+      const flash = bomb.fuse < 3 && Math.floor(bomb.fuse * 6) % 2 === 0;
+      ctx.font = '34px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(flash ? '💥' : '💣', h.x, h.y - h.r - 26);
+      if (bomb.fuse < 4) {
+        ctx.font = 'bold 20px sans-serif'; ctx.fillStyle = '#ff5d5d';
+        ctx.fillText(bomb.fuse.toFixed(1), h.x, h.y - h.r - 56);
+      }
+    },
+  },
+  {
+    id: 'chicken', name: 'STEAL THE CHICKEN', emoji: '🐔',
+    obj: 'Hold the chicken to earn points. Bump the holder to make it flee!',
+    setup() {
+      chicken.x = W / 2; chicken.y = ARENA.y + ARENA.h / 2;
+      chicken.vx = chicken.vy = 0; chicken.holder = -1; chicken.heading = rand(0, TAU);
+    },
+    update(dt) {
+      chicken.cluckT -= dt;
+      for (const p of players) p.chickenCool -= dt;
+      if (chicken.holder >= 0) {
+        const h = players[chicken.holder];
+        chicken.x = h.x; chicken.y = h.y - h.r - 16;
+        h.roundScore += dt * 2;
+        if (h.fireT > 0) dropChicken('🔥');  // chicken refuses to be grilled
+      } else {
+        chicken.heading += rand(-3, 3) * dt;
+        chicken.vx += Math.cos(chicken.heading) * 500 * dt; chicken.vy += Math.sin(chicken.heading) * 500 * dt;
+        chicken.vx *= Math.exp(-3 * dt); chicken.vy *= Math.exp(-3 * dt);
+        chicken.x += chicken.vx * dt; chicken.y += chicken.vy * dt;
+        if (chicken.x < ARENA.x + 20 || chicken.x > ARENA.x + ARENA.w - 20) { chicken.vx *= -1; chicken.heading = Math.PI - chicken.heading; }
+        if (chicken.y < ARENA.y + 20 || chicken.y > ARENA.y + ARENA.h - 20) { chicken.vy *= -1; chicken.heading = -chicken.heading; }
+        chicken.x = clamp(chicken.x, ARENA.x + 20, ARENA.x + ARENA.w - 20);
+        chicken.y = clamp(chicken.y, ARENA.y + 20, ARENA.y + ARENA.h - 20);
+        if (chicken.cluckT <= 0 && Math.random() < dt) { sfx.cluck(); chicken.cluckT = 1.5; }
+        for (const p of players) {
+          if (p.alive && p.fireT <= 0 && p.chickenCool <= 0 && Math.hypot(p.x - chicken.x, p.y - chicken.y) < p.r + 16) {
+            chicken.holder = p.index; sfx.cluck(); banner(`🐔 ${p.name} grabbed the chicken!`, '', 1200);
+            break;
+          }
+        }
+      }
+    },
+    onContact(a, b) {
+      if (chicken.holder === a.index || chicken.holder === b.index) dropChicken('bump');
+    },
+    draw() {
+      const bob = Math.sin(performance.now() / 120) * 3;
+      ctx.font = '36px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('🐔', chicken.x, chicken.y + bob + 12);
+    },
+  },
+  {
+    id: 'lastblob', name: 'LAST BLOB STANDING', emoji: '🌋',
+    obj: 'The lava is closing in. Outlive (or shove) everyone!',
+    setup() {
+      lava.safeR = Math.min(ARENA.w, ARENA.h) / 2 + 60;
+      for (const p of players) { p.burnMeter = 0; }
+      this.placeRank = 0;
+    },
+    update(dt) {
+      lava.safeR = Math.max(85, lava.safeR - dt * 9.5);
+      const cx = W / 2, cy = ARENA.y + ARENA.h / 2;
+      const aliveBefore = players.filter(p => p.alive);
+      for (const p of players) {
+        if (!p.alive) continue;
+        const d = Math.hypot(p.x - cx, p.y - cy);
+        if (d > lava.safeR - p.r * 0.3) {
+          p.burnMeter += dt;
+          if (Math.random() < dt * 10) spawnP(p.x + rand(-15, 15), p.y + rand(-10, 18), { vy: -60, life: 0.5, r: 5, color: '#ff7b2e' });
+          if (p.burnMeter > 0.55) {
+            p.alive = false; p.roundScore = this.placeRank++;
+            sfx.ouch(); burst(p.x, p.y, 35, p.color, 380); burst(p.x, p.y, 15, '#ff7b2e', 250);
+            banner(`☠ ${p.name} melted!`, 'bad', 1800);
+          }
+        } else p.burnMeter = Math.max(0, p.burnMeter - dt * 2);
+      }
+      const alive = players.filter(p => p.alive);
+      if (alive.length <= 1 && aliveBefore.length > 1) {
+        if (alive.length === 1) { alive[0].roundScore = this.placeRank + 5; banner(`👑 ${alive[0].name} survives!`, '', 2000); }
+        roundTimer = Math.min(roundTimer, 1.2);
+      }
+      // survivors at timeout share top placement
+      for (const p of alive) p.roundScore = this.placeRank + 5;
+    },
+    draw() {
+      const cx = W / 2, cy = ARENA.y + ARENA.h / 2, t = performance.now() / 300;
+      // lava field
+      ctx.save();
+      ctx.beginPath(); ctx.rect(ARENA.x - 30, ARENA.y - 30, ARENA.w + 60, ARENA.h + 60);
+      ctx.arc(cx, cy, lava.safeR, 0, TAU, true); ctx.fillStyle = '#c43a10'; ctx.fill();
+      for (let i = 0; i < 26; i++) {
+        const a = i * 1.78 + t * 0.4, rr = lava.safeR + 26 + (i * 53 % 180);
+        const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+        if (x > ARENA.x - 30 && x < ARENA.x + ARENA.w + 30 && y > ARENA.y - 30 && y < ARENA.y + ARENA.h + 30) {
+          ctx.fillStyle = i % 2 ? '#ff7b2e' : '#ffb02e'; ctx.globalAlpha = 0.5 + 0.3 * Math.sin(t * 2 + i);
+          ctx.beginPath(); ctx.arc(x, y, 12 + 6 * Math.sin(t + i * 2), 0, TAU); ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1; ctx.restore();
+      ctx.strokeStyle = '#ffb02e'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(cx, cy, lava.safeR, 0, TAU); ctx.stroke();
+    },
+  },
+];
+function dropChicken(why) {
+  if (chicken.holder < 0) return;
+  const h = players[chicken.holder];
+  chicken.holder = -1; h.chickenCool = 0.9;
+  const a = rand(0, TAU);
+  chicken.vx = Math.cos(a) * 600; chicken.vy = Math.sin(a) * 600; chicken.heading = a;
+  sfx.cluck(); burst(chicken.x, chicken.y, 8, '#fff', 150);
+}
+
+//======================================================================
+//  GAME STATE
+//======================================================================
+let state = 'menu';   // menu | intro | play | roundend | winner | pause
+let currentGame = GAMES[0], roundTimer = 0, introTimer = 0, roundNum = 0, gameOrder = [];
+let prevState = 'play';
+
+function newMatch(humans, bots) {
+  players = []; decoys = []; particles = [];
+  const names = [...NAMES].sort(() => Math.random() - 0.5);
+  const total = humans + bots;
+  for (let i = 0; i < total; i++) {
+    const isBot = i >= humans;
+    const nm = isBot ? names[i] : `P${i + 1} ${names[i]}`;
+    players.push(new Blob(i, nm, COLORS[i % COLORS.length], isBot));
+  }
+  roundNum = 0; gameOrder = [];
+  nextRound();
+}
+
+function nextRound() {
+  roundNum++;
+  if (!gameOrder.length) gameOrder = [...GAMES].sort(() => Math.random() - 0.5);
+  currentGame = gameOrder.pop();
+  decoys = []; particles = []; roundCurseLog = [];
+  for (const p of players) {
+    p.respawn(); p.roundScore = 0; p.curses = []; p.inputFrom = p.index;
+    p.invertT = 0; p.fireT = 0; p.fakeObjective = null; p.stillT = 0; p.holdBomb = false;
+  }
+  currentGame.setup();
+  roundTimer = ROUND_TIME; rouletteTimer = rand(6, 9); spinning = false;
+  introTimer = 3.2; state = 'intro';
+  show('roundIntro');
+  document.getElementById('riName').textContent = `${currentGame.emoji} ${currentGame.name}`;
+  document.getElementById('riDesc').textContent = currentGame.obj;
+}
+
+function endRound() {
+  state = 'roundend';
+  rouletteEl.style.display = 'none'; spinning = false;
+  // rank by roundScore
+  const ranked = [...players].sort((a, b) => b.roundScore - a.roundScore);
+  const award = [5, 3, 2, 1];
+  ranked.forEach((p, i) => { p.score += award[i] ?? 0; });
+  sfx.fanfare();
+  const list = document.getElementById('roundEndList');
+  list.innerHTML = ranked.map((p, i) => {
+    const medal = ['🥇', '🥈', '🥉'][i] || '・';
+    return `${medal} <span style="color:${p.color}">${p.name}</span> +${award[i] ?? 0} <span style="color:#888">(${p.score})</span>`;
+  }).join('<br>');
+  // the comedy payoff: reveal every secret/hidden curse from this round
+  const reveals = roundCurseLog.filter(c => c.reveal !== 'public');
+  document.getElementById('curseRevealList').innerHTML = reveals.length
+    ? '<b style="color:#ffd34d">😈 THE CURSES, REVEALED:</b><br>' +
+      reveals.map(c => `${c.icon} ${c.name} had <b>${c.curseName}</b>`).join('<br>')
+    : '<span style="color:#666">no secret curses this round. suspiciously quiet.</span>';
+  show('roundEnd');
+  const winner = players.find(p => p.score >= WIN_SCORE);
+  setTimeout(() => {
+    if (winner) showWinner(winner);
+    else nextRound();
+  }, 4200);
+}
+
+function showWinner(p) {
+  state = 'winner';
+  show('winner');
+  document.getElementById('winnerName').textContent = `${p.name} WINS!`;
+  document.getElementById('winnerName').style.color = p.color;
+  document.getElementById('winnerSub').textContent = `${p.score} points of pure chaos. everyone else: file your complaints in voice chat.`;
+  sfx.fanfare(); setTimeout(sfx.fanfare, 700);
+  for (let i = 0; i < 80; i++) setTimeout(() =>
+    spawnP(rand(0, W), -10, { vy: rand(120, 320), vx: rand(-60, 60), life: rand(1.5, 3), r: rand(3, 7), color: pick(COLORS), grav: 60 }), i * 30);
+}
+
+function show(id) {
+  for (const s of ['menu', 'roundIntro', 'roundEnd', 'winner', 'pause']) document.getElementById(s).classList.add('hidden');
+  if (id) document.getElementById(id).classList.remove('hidden');
+}
+
+function togglePause() {
+  if (state === 'pause') { state = prevState; show(null); }
+  else if (state === 'play' || state === 'intro') { prevState = state; state = 'pause'; show('pause'); }
+}
+
+//======================================================================
+//  BOT BRAIN — returns desired input dir for seat i (bots think they
+//  control their own blob; body-snatcher reroutes the wires)
+//======================================================================
+function botInput(p, dt) {
+  p.botJitterT -= dt;
+  if (p.botJitterT <= 0) { p.botJitterT = rand(0.3, 0.9); const a = rand(0, TAU); p.botJitter = { x: Math.cos(a) * 0.5, y: Math.sin(a) * 0.5 }; }
+  let tx = p.x, ty = p.y;
+  const g = currentGame.id;
+  if (g === 'koth') { tx = hill.x + p.botJitter.x * 60; ty = hill.y + p.botJitter.y * 60; }
+  else if (g === 'potato') {
+    if (bomb.holder === p.index) {
+      let best = null, bd = 1e9;
+      for (const o of players) if (o !== p) { const d = dist(p, o); if (d < bd) { bd = d; best = o; } }
+      if (best) { tx = best.x; ty = best.y; }
+    } else {
+      const h = players[bomb.holder];
+      tx = p.x + (p.x - h.x); ty = p.y + (p.y - h.y);
+    }
+  }
+  else if (g === 'chicken') {
+    if (chicken.holder === p.index) {
+      // run away from everyone
+      let fx = 0, fy = 0;
+      for (const o of players) if (o !== p) { const d = Math.max(dist(p, o), 1); fx += (p.x - o.x) / d; fy += (p.y - o.y) / d; }
+      tx = p.x + fx * 100; ty = p.y + fy * 100;
+    } else if (chicken.holder >= 0) { const h = players[chicken.holder]; tx = h.x; ty = h.y; }
+    else { tx = chicken.x; ty = chicken.y; }
+  }
+  else if (g === 'lastblob') {
+    const cx = W / 2, cy = ARENA.y + ARENA.h / 2;
+    tx = cx + p.botJitter.x * lava.safeR * 0.8; ty = cy + p.botJitter.y * lava.safeR * 0.8;
+  }
+  // flee burning players
+  for (const o of players) if (o !== p && o.fireT > 0 && dist(p, o) < 130) { tx += (p.x - o.x) * 2; ty += (p.y - o.y) * 2; }
+  // keep inside arena-ish
+  tx = clamp(tx, ARENA.x + 50, ARENA.x + ARENA.w - 50); ty = clamp(ty, ARENA.y + 50, ARENA.y + ARENA.h - 50);
+  let vx = tx - p.x, vy = ty - p.y;
+  const l = Math.hypot(vx, vy);
+  if (l < 14) return { x: 0, y: 0 };
+  return { x: vx / l + p.botJitter.x * 0.4, y: vy / l + p.botJitter.y * 0.4 };
+}
+
+//======================================================================
+//  UPDATE
+//======================================================================
+function update(dt) {
+  // gather raw input per seat
+  const inputs = players.map(p => p.isBot ? botInput(p, dt) : seatInput(p.index));
+
+  for (const p of players) {
+    if (!p.alive) { p.deadT += dt; continue; }
+    // routed input (body snatcher) + inversion (moonwalker)
+    let inp = { ...inputs[p.inputFrom] };
+    if (p.invertT > 0) { p.invertT -= dt; inp.x *= -1; inp.y *= -1; }
+
+    updateCurses(p, dt, inputs[p.inputFrom]);
+
+    const heliumDrag = p.hasCurse('helium') ? 2.5 : DRAG;
+    p.vx += inp.x * ACC * dt; p.vy += inp.y * ACC * dt;
+    const drag = Math.exp(-heliumDrag * dt);
+    p.vx *= drag; p.vy *= drag;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+
+    // walls
+    if (p.x < ARENA.x + p.r) { p.x = ARENA.x + p.r; p.vx = Math.abs(p.vx) * 0.6; }
+    if (p.x > ARENA.x + ARENA.w - p.r) { p.x = ARENA.x + ARENA.w - p.r; p.vx = -Math.abs(p.vx) * 0.6; }
+    if (p.y < ARENA.y + p.r) { p.y = ARENA.y + p.r; p.vy = Math.abs(p.vy) * 0.6; }
+    if (p.y > ARENA.y + ARENA.h - p.r) { p.y = ARENA.y + ARENA.h - p.r; p.vy = -Math.abs(p.vy) * 0.6; }
+
+    // fire
+    if (p.fireT > 0) {
+      p.fireT -= dt;
+      p.roundScore = Math.max(0, p.roundScore - dt * 1.5);
+      if (Math.random() < dt * 25) spawnP(p.x + rand(-14, 14), p.y + rand(-18, 6),
+        { vy: -rand(60, 140), vx: rand(-30, 30), life: rand(0.3, 0.6), r: rand(3, 7), color: pick(['#ff7b2e', '#ffd34d', '#ff4d2e']) });
+    }
+    p.yeetCool -= dt;
+
+    // face direction + googly pupils
+    if (p.speed() > 25) { p.face.x = lerp(p.face.x, p.vx / p.speed(), dt * 6); p.face.y = lerp(p.face.y, p.vy / p.speed(), dt * 6); }
+    const k = 60, damp = 8, maxOff = 4.5;
+    const targX = clamp(p.face.x * maxOff - p.vx * 0.012, -maxOff, maxOff);
+    const targY = clamp(p.face.y * maxOff - p.vy * 0.012, -maxOff, maxOff);
+    p.pvx += ((targX - p.px) * k - p.pvx * damp) * dt; p.pvy += ((targY - p.py) * k - p.pvy * damp) * dt;
+    p.px += p.pvx * dt; p.py += p.pvy * dt;
+    p.scared = (p.fireT > 0 || bomb.holder === p.index && currentGame.id === 'potato' || p.burnMeter > 0.1) ? 1 : Math.max(0, p.scared - dt * 3);
+  }
+
+  // collisions
+  for (let i = 0; i < players.length; i++) for (let j = i + 1; j < players.length; j++) {
+    const a = players[i], b = players[j];
+    if (!a.alive || !b.alive) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), minD = a.r + b.r;
+    if (d < minD && d > 0.01) {
+      const nx = dx / d, ny = dy / d, push = (minD - d) / 2;
+      a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+      const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+      if (rel < 0) {
+        const imp = -rel * 0.75;
+        a.vx -= nx * imp; a.vy -= ny * imp; b.vx += nx * imp; b.vy += ny * imp;
+      }
+      // contact events
+      if (currentGame.onContact) currentGame.onContact(a, b);
+      // yeet hands
+      for (const [me, them, sx] of [[a, b, 1], [b, a, -1]]) {
+        if (me.hasCurse('yeet') && me.yeetCool <= 0) {
+          me.yeetCool = 0.8;
+          them.vx += nx * 1500 * sx; them.vy += ny * 1500 * sx;
+          me.vx -= nx * 300 * sx; me.vy -= ny * 300 * sx;
+          sfx.whoosh(); burst(them.x, them.y, 10, '#fff', 250);
+          spawnP(them.x, them.y - 30, { txt: '💫', r: 7, life: 0.8, vy: -50 });
+        }
+      }
+      // fire spreads
+      if (a.fireT > 0 && b.fireT <= 0) ignite(b, 2.5);
+      else if (b.fireT > 0 && a.fireT <= 0) ignite(a, 2.5);
+    }
+  }
+
+  // decoys
+  for (const d of decoys) {
+    d.t -= dt;
+    d.heading += rand(-4, 4) * dt;
+    d.vx += Math.cos(d.heading) * 800 * dt; d.vy += Math.sin(d.heading) * 800 * dt;
+    d.vx *= Math.exp(-4 * dt); d.vy *= Math.exp(-4 * dt);
+    d.x += d.vx * dt; d.y += d.vy * dt;
+    d.x = clamp(d.x, ARENA.x + BLOB_R, ARENA.x + ARENA.w - BLOB_R);
+    d.y = clamp(d.y, ARENA.y + BLOB_R, ARENA.y + ARENA.h - BLOB_R);
+    if (d.t <= 0) burst(d.x, d.y, 12, players[d.ownerIdx].color, 200);
+  }
+  decoys = decoys.filter(d => d.t > 0);
+
+  currentGame.update(dt);
+  updateParticles(dt);
+
+  // roulette
+  if (!spinning) {
+    rouletteTimer -= dt;
+    if (rouletteTimer <= 0 && roundTimer > 4) { rouletteTimer = ROULETTE_EVERY + rand(-2, 3); startSpin(); }
+  }
+
+  roundTimer -= dt;
+  if (roundTimer <= 0) endRound();
+}
+
+//======================================================================
+//  DRAWING
+//======================================================================
+function drawArena() {
+  ctx.fillStyle = '#14101f'; ctx.fillRect(0, 0, W, H);
+  // floor
+  ctx.fillStyle = '#2a2342';
+  roundRect(ARENA.x - 14, ARENA.y - 14, ARENA.w + 28, ARENA.h + 28, 30); ctx.fill();
+  ctx.fillStyle = '#352c52';
+  roundRect(ARENA.x, ARENA.y, ARENA.w, ARENA.h, 20); ctx.fill();
+  // checker dots
+  ctx.fillStyle = 'rgba(255,255,255,.03)';
+  for (let x = ARENA.x + 30; x < ARENA.x + ARENA.w; x += 60)
+    for (let y = ARENA.y + 30; y < ARENA.y + ARENA.h; y += 60) {
+      ctx.beginPath(); ctx.arc(x, y, 4, 0, TAU); ctx.fill();
+    }
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function drawBlobBody(x, y, r, color, name, px, py, faceX, faceY, scared, hop) {
+  const squash = 1 + hop * 0.18;
+  const yy = y - hop * 14;
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,.3)';
+  ctx.beginPath(); ctx.ellipse(x, y + r * 0.75, r * (1 - hop * 0.25), r * 0.4, 0, 0, TAU); ctx.fill();
+  // body
+  const grad = ctx.createRadialGradient(x - r * 0.35, yy - r * 0.4, r * 0.2, x, yy, r * 1.15);
+  grad.addColorStop(0, lighten(color, 40)); grad.addColorStop(1, color);
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.ellipse(x, yy, r / Math.sqrt(squash), r * Math.sqrt(squash), 0, 0, TAU); ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.stroke();
+  // eyes
+  const eyeOff = r * 0.42, eyeR = r * 0.34;
+  for (const s of [-1, 1]) {
+    const ex = x + faceX * r * 0.25 + s * eyeOff, ey = yy - r * 0.25 + faceY * r * 0.2;
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex, ey, eyeR, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = 1.5; ctx.stroke();
+    const pr = scared > 0.5 ? eyeR * 0.32 : eyeR * 0.48;
+    ctx.fillStyle = '#111';
+    ctx.beginPath(); ctx.arc(ex + clamp(px, -eyeR * 0.45, eyeR * 0.45), ey + clamp(py, -eyeR * 0.45, eyeR * 0.45), pr, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(ex + px * 0.5 - pr * 0.3, ey + py * 0.5 - pr * 0.3, pr * 0.3, 0, TAU); ctx.fill();
+  }
+  // mouth
+  ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 2.5; ctx.beginPath();
+  if (scared > 0.5) { ctx.arc(x + faceX * r * 0.2, yy + r * 0.35, r * 0.18, 0, TAU); }
+  else { ctx.arc(x + faceX * r * 0.2, yy + r * 0.25, r * 0.3, 0.2, Math.PI - 0.2); }
+  ctx.stroke();
+  // name
+  ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillText(name, x + 1, yy - r - 9);
+  ctx.fillStyle = '#fff'; ctx.fillText(name, x, yy - r - 10);
+}
+function lighten(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = clamp((n >> 16) + amt, 0, 255), g = clamp(((n >> 8) & 255) + amt, 0, 255), b = clamp((n & 255) + amt, 0, 255);
+  return `rgb(${r},${g},${b})`;
+}
+
+function draw() {
+  drawArena();
+  if (currentGame.id === 'lastblob') currentGame.draw();
+  else currentGame.draw && currentGame.draw();
+
+  const leader = [...players].sort((a, b) => b.score - a.score)[0];
+
+  // decoys first (under players? same layer, interleave by y)
+  const drawList = [];
+  for (const d of decoys) drawList.push({ y: d.y, fn: () => {
+    const o = players[d.ownerIdx];
+    drawBlobBody(d.x, d.y, BLOB_R, o.color, o.name, Math.sin(d.heading) * 3, Math.cos(d.heading) * 3, Math.cos(d.heading), Math.sin(d.heading), 0, 0);
+  }});
+  for (const p of players) {
+    if (!p.alive) {
+      drawList.push({ y: p.y, fn: () => {
+        ctx.globalAlpha = 0.35; ctx.font = '36px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('👻', p.x, p.y + Math.sin(performance.now() / 300 + p.index) * 6);
+        ctx.globalAlpha = 1;
+      }});
+      continue;
+    }
+    drawList.push({ y: p.y, fn: () => {
+      const hop = p.hasCurse('helium') ? Math.abs(Math.sin(p.hopPhase / 2)) : 0;
+      drawBlobBody(p.x, p.y, p.r, p.color, p.name, p.px, p.py, p.face.x, p.face.y, p.scared, hop);
+      if (p === leader && p.score > 0) { ctx.font = '22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('👑', p.x, p.y - p.r - 24); }
+      if (p.fireT > 0) {
+        ctx.font = '26px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('🔥', p.x + rand(-2, 2), p.y - p.r + rand(-2, 2));
+      }
+      if (p.burnMeter > 0.1) {
+        ctx.fillStyle = '#ff5d5d'; ctx.fillRect(p.x - 20, p.y + p.r + 6, 40 * clamp(p.burnMeter / 0.55, 0, 1), 5);
+      }
+    }});
+  }
+  drawList.sort((a, b) => a.y - b.y);
+  for (const d of drawList) d.fn();
+
+  if (currentGame.id === 'chicken' && chicken.holder < 0) currentGame.draw();
+  drawParticles();
+
+  // round timer
+  ctx.font = 'bold 30px sans-serif'; ctx.textAlign = 'center';
+  const tcol = roundTimer < 6 ? '#ff5d5d' : '#fff';
+  ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillText(Math.ceil(Math.max(0, roundTimer)), W / 2 + 2, 62);
+  ctx.fillStyle = tcol; ctx.fillText(Math.ceil(Math.max(0, roundTimer)), W / 2, 60);
+}
+
+//======================================================================
+//  HUD (DOM)
+//======================================================================
+const scoreBarEl = document.getElementById('scoreBar'), hudCardsEl = document.getElementById('hudCards');
+let hudT = 0;
+function updateHUD(dt) {
+  hudT -= dt; if (hudT > 0) return; hudT = 0.2;
+  const leader = [...players].sort((a, b) => b.score - a.score)[0];
+  scoreBarEl.innerHTML = players.map(p =>
+    `<div class="chip ${p === leader && p.score > 0 ? 'leader' : ''}">
+       <span class="dot" style="background:${p.color}"></span>${p.name} ${p.score}${p === leader && p.score > 0 ? ' 👑' : ''}</div>`).join('');
+  hudCardsEl.innerHTML = players.filter(p => !p.isBot).map(p => {
+    const obj = p.fakeObjective || currentGame.obj;
+    // show ONLY curses the victim is allowed to know about (secret = victim knows; hidden = even they don't)
+    const known = p.curses.filter(c => c.def.reveal !== 'hidden').map(c => `${c.def.icon} ${c.def.name} (${Math.ceil(c.t)}s)`).join(' ');
+    return `<div class="hudCard" style="border-color:${p.color}">
+      <b style="color:${p.color}">${p.name}</b> · ${p.score} pts
+      <div class="obj">${p.fakeObjective ? '★ ' : ''}${obj}</div>
+      <div class="curses">${known || '<span style="color:#555">no curses... probably</span>'}</div></div>`;
+  }).join('');
+}
+
+//======================================================================
+//  MENU
+//======================================================================
+let menuHumans = 1, menuBots = 3;
+function buildPicks() {
+  const hp = document.getElementById('humanPick'), bp = document.getElementById('botPick');
+  hp.innerHTML = ''; bp.innerHTML = '';
+  for (let i = 1; i <= 4; i++) {
+    const b = document.createElement('button');
+    b.className = 'pick' + (i === menuHumans ? ' sel' : ''); b.textContent = i;
+    b.onclick = () => { menuHumans = i; menuBots = clamp(menuBots, Math.max(0, 2 - i), 8 - i); buildPicks(); audio(); sfx.pop(); };
+    hp.appendChild(b);
+  }
+  for (let i = 0; i <= 7; i++) {
+    if (menuHumans + i < 2 || menuHumans + i > 8) continue;
+    const b = document.createElement('button');
+    b.className = 'pick' + (i === menuBots ? ' sel' : ''); b.textContent = i;
+    b.onclick = () => { menuBots = i; buildPicks(); audio(); sfx.pop(); };
+    bp.appendChild(b);
+  }
+}
+buildPicks();
+document.getElementById('startBtn').onclick = () => { audio(); sfx.go(); newMatch(menuHumans, menuBots); };
+document.getElementById('againBtn').onclick = () => {
+  audio(); sfx.go(); show('menu'); state = 'menu'; particles = [];
+};
+
+//======================================================================
+//  MAIN LOOP
+//======================================================================
+let lastT = performance.now(), countShown = 4;
+function frame(now) {
+  let dt = Math.min((now - lastT) / 1000, 0.05); lastT = now;
+
+  if (state === 'intro') {
+    introTimer -= dt;
+    const c = Math.ceil(introTimer);
+    if (c !== countShown && c >= 1 && c <= 3) { countShown = c; document.getElementById('riCount').textContent = c; sfx.count(); }
+    if (introTimer <= 0) { state = 'play'; show(null); sfx.go(); banner(`${currentGame.emoji} GO!`, '', 1000); }
+    drawArena(); currentGame.draw && currentGame.draw();
+  } else if (state === 'play') {
+    update(dt);
+    if (state === 'play') { draw(); updateHUD(dt); }
+  } else if (state === 'roundend' || state === 'winner') {
+    updateParticles(dt); draw === draw; // keep last frame under overlay
+    if (state === 'winner') { drawArena(); drawParticles(); }
+  } else if (state === 'menu') {
+    drawMenuBG(dt);
+  }
+  requestAnimationFrame(frame);
+}
+
+// little blobs bouncing behind the menu
+const menuBlobs = [];
+for (let i = 0; i < 6; i++) menuBlobs.push({
+  x: rand(100, W - 100), y: rand(100, H - 100), vx: rand(-120, 120), vy: rand(-120, 120),
+  color: COLORS[i], r: rand(18, 30), fx: 1, fy: 0,
+});
+function drawMenuBG(dt) {
+  drawArena();
+  for (const m of menuBlobs) {
+    m.x += m.vx * dt; m.y += m.vy * dt;
+    if (m.x < ARENA.x + m.r || m.x > ARENA.x + ARENA.w - m.r) m.vx *= -1;
+    if (m.y < ARENA.y + m.r || m.y > ARENA.y + ARENA.h - m.r) m.vy *= -1;
+    m.x = clamp(m.x, ARENA.x + m.r, ARENA.x + ARENA.w - m.r);
+    m.y = clamp(m.y, ARENA.y + m.r, ARENA.y + ARENA.h - m.r);
+    const s = Math.hypot(m.vx, m.vy);
+    drawBlobBody(m.x, m.y, m.r, m.color, '', m.vx / s * 4, m.vy / s * 4, m.vx / s, m.vy / s, 0, 0);
+  }
+}
+
+//======================================================================
+//  SCALING
+//======================================================================
+const stageEl = document.getElementById('stage');
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  stageEl.style.transform = `scale(${s})`;
+  stageEl.style.left = (innerWidth - W * s) / 2 + 'px';
+  stageEl.style.top = (innerHeight - H * s) / 2 + 'px';
+}
+addEventListener('resize', fit); fit();
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
